@@ -236,13 +236,16 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}
 .mi{all:unset;cursor:pointer;padding:12px;border-radius:6px;font-size:15px;font-weight:600;color:var(--ink)}
 .mi:hover,.mi:focus-visible{background:var(--chip)}
 .mi:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.login{background:var(--surface);border:1px solid var(--accent);border-radius:8px;padding:14px 16px;margin-bottom:18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.login>div{flex:1 1 220px}.login p{margin:4px 0 0;color:var(--muted);font-size:14px}
+.menu #cloudState{font-family:var(--f-body);font-size:13px;white-space:normal;max-width:260px}
 </style>
 </head>
 <body>
 <header>
   <div class="wrap">
     <div class="top"><h1>PELIS<span>🎥</span></h1><div class="menuw"><button class="dots" id="menuBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" aria-label="Más opciones"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="5" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="19" r="2" fill="currentColor"/></svg></button>
-      <div class="menu" id="menu" role="menu" hidden><div class="save" id="saveState">Cargando…</div><button class="mi" id="setBtn" role="menuitem" aria-expanded="false">Ajustes</button><button class="mi" id="importBtn" role="menuitem">Importar Excel</button><button class="mi" id="exportBtn" role="menuitem">Exportar a Excel</button></div>
+      <div class="menu" id="menu" role="menu" hidden><div class="save" id="saveState">Cargando…</div><div class="save" id="cloudState" hidden></div><button class="mi" id="loginBtn" role="menuitem" hidden>Iniciar sesión con Google</button><button class="mi" id="setBtn" role="menuitem" aria-expanded="false">Ajustes</button><button class="mi" id="importBtn" role="menuitem">Importar Excel</button><button class="mi" id="exportBtn" role="menuitem">Exportar a Excel</button></div>
       <input type="file" id="importFile" accept=".xlsx,.xls" hidden></div></div>
   </div>
 </header>
@@ -259,12 +262,14 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}
   </ol><p class="fmsg" style="margin:6px 0 0">La clave se guarda solo en este dispositivo.</p></details>
 </div></div>
 <main class="wrap" id="view"><p class="sub">Cargando tus títulos…</p></main>
-<footer class="wrap" id="foot">PELIS🎥 · Creado: martes 3 de noviembre de 2026 (v1) · Última actualización: domingo 27 de diciembre de 2026 (v9) · Duraciones: Wikidata y TMDB · Los datos se guardan en este dispositivo: exporta a Excel de vez en cuando como copia de seguridad.<br>Datos de películas y series de <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>; esta app usa la API de TMDB pero no está respaldada ni certificada por TMDB. Plataformas en España: JustWatch, a través de TMDB.</footer>
+<footer class="wrap" id="foot">PELIS🎥 · Creado: martes 3 de noviembre de 2026 (v1) · Última actualización: viernes 1 de enero de 2027 (v10) · Duraciones: Wikidata y TMDB · Los datos se guardan en este dispositivo: exporta a Excel de vez en cuando como copia de seguridad.<br>Datos de películas y series de <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>; esta app usa la API de TMDB pero no está respaldada ni certificada por TMDB. Plataformas en España: JustWatch, a través de TMDB.</footer>
 <div class="toast" id="toast" hidden></div>
 <nav id="nav" class="tabbar" aria-label="Secciones"></nav>
 <div class="sheet" id="sheet" hidden></div>
 
 <script src="xlsx.full.min.js"></script>
+<script src="firebase-config.js"></script>
+<script type="module" src="cloud.js"></script>
 <script>
 const VIEWS=[
   {id:"inicio",label:"Portada",tab:"Portada"},
@@ -292,6 +297,7 @@ async function save(){
   if(!dirty)return;
   try{localStorage.setItem(KEY,JSON.stringify(items));dirty=false;setSave("Guardado ✓")}
   catch(e){setSave("No se pudo guardar en este dispositivo",true)}
+  cloudPush();
 }
 
 const plural=(n,w)=>`${n} ${w}${n===1?"":"s"}`;
@@ -345,6 +351,7 @@ function dailyRec(other){
   const pick=top[hsh%top.length];
   st={date:today,id:pick.c.id,txt:pick.txt,hist:[...st.hist,pick.c.id].slice(-30),skip};
   try{localStorage.setItem(REC_KEY,JSON.stringify(st))}catch(_){}
+  cloudPush();
   return{...pick,base};
 }
 function recCard(){
@@ -378,7 +385,7 @@ function renderHome(){
   const mx=top.length?top[0][1].s+top[0][1].p:1;
   const recent=[...items].filter(x=>!x.v).sort((a,b)=>b.y-a.y).slice(0,8);
   const rent=items.filter(x=>!x.v&&x.a).length;
-  return `${recCard()}<h2>Resumen general de películas y series</h2><p class="sub">Tu colección completa de un vistazo. Toca cualquier tarjeta para abrir la lista.</p>
+  return `${loginCard()}${recCard()}<h2>Resumen general de películas y series</h2><p class="sub">Tu colección completa de un vistazo. Toca cualquier tarjeta para abrir la lista.</p>
   <div class="tickets">
     <a class="ticket" href="#lista"><div class="lbl">Total de títulos</div><div class="num">${T}</div><div class="pc">100%</div></a>
     <a class="ticket" href="#vistas"><div class="lbl">Vistas</div><div class="num" style="color:var(--seen)">${V}</div><div class="pc">${pct(V,T)}% del total</div></a>
@@ -591,6 +598,29 @@ async function refresh(x){
   }catch(e){toast(errTxt(e))}
 }
 
+/* ---------- Nube (Firebase) ---------- */
+const cloudUI={on:false,user:null};
+function cloudPush(){try{window.cloud&&window.cloud.push&&window.cloud.push()}catch(_){}}
+window.PELIS={
+  state(){let rec=null;try{rec=localStorage.getItem(REC_KEY)}catch(_){}return{items,rec,tmdb:tmdbKey()}},
+  apply(d){
+    if(Array.isArray(d.items)){items=d.items;try{localStorage.setItem(KEY,JSON.stringify(items))}catch(_){}}
+    try{if(typeof d.rec==="string")localStorage.setItem(REC_KEY,d.rec);if(typeof d.tmdb==="string"){d.tmdb?localStorage.setItem(TK,d.tmdb):localStorage.removeItem(TK)}}catch(_){}
+    dirty=false;render();
+  },
+  status(o){Object.assign(cloudUI,o);const b=$("#loginBtn"),c=$("#cloudState");
+    b.hidden=!cloudUI.on;c.hidden=!cloudUI.on;
+    b.textContent=cloudUI.user?"Cerrar sesión":"Iniciar sesión con Google";
+    c.textContent=cloudUI.user?`☁️ ${cloudUI.msg||"Sincronizado"} · ${cloudUI.user}`:"☁️ Sin iniciar sesión: la lista solo está en este dispositivo";
+    if(cur().id==="inicio"&&!ui.sheet)render();
+  },
+  toast,
+};
+function loginCard(){
+  if(!cloudUI.on||cloudUI.user)return"";
+  return`<div class="login"><div><b>Tu lista en todos tus dispositivos</b><p>Inicia sesión con Google y lo que cambies aquí aparecerá en el móvil, la tablet y el ordenador.</p></div><button class="btn primary" data-act="login">Entrar con Google</button></div>`;
+}
+
 function renderList(v){
   let list=items.filter(v.f);
   const allP=[...new Set(list.flatMap(plats))].sort((a,b)=>a.localeCompare(b,"es"));
@@ -632,6 +662,7 @@ document.addEventListener("change",e=>{const id=e.target.id;
   if(e.target.dataset.bs!=null&&ui.bres){const r=ui.bres[+e.target.dataset.bs];r.sel=+e.target.value;r.dup=isDup(r.cands[r.sel],r.k);r.inc=!r.dup;render();return}
   if(e.target.dataset.act==="toggle"){const x=items.find(i=>i.id===e.target.closest(".row").dataset.id);x.v=e.target.checked;if(x.v)x.vt=Date.now();else delete x.vt;markDirty();render();toast(x.v?`«${x.t}» marcada como vista`:`«${x.t}» vuelve a pendientes`)}});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(!b||b.dataset.act==="toggle")return;const a=b.dataset.act;
+  if(a==="login"){window.cloud&&window.cloud.login();return}
   if(a==="rec-other"){const before=dailyRec().c;const r=dailyRec(true);toast(r.c&&(!before||r.c.id!==before.id)?`Otra sugerencia: «${r.c.t}»`:"No hay otra pendiente que sugerir");render();return}
   if(a==="rec-seen"){const x=items.find(i=>i.id===b.dataset.id);if(x){x.v=true;x.vt=Date.now();markDirty();toast(`«${x.t}» marcada como vista. Aquí tienes otra recomendación`)}render();return}
   if(a==="jw"){const t=$("#f-t").value.trim();if(!t){$("#f-t").focus();toast("Escribe primero el título");return}window.open(jw(t),"_blank","noopener");return}
@@ -700,6 +731,7 @@ const pdate=v=>{if(typeof v==="number")return Math.round((v-25569)*864e5);const 
 const yes=v=>/^s[ií]$/i.test(String(v??"").trim());
 $("#importBtn").addEventListener("click",()=>$("#importFile").click());
 function menuShow(on){$("#menu").hidden=!on;$("#menuBtn").setAttribute("aria-expanded",String(on));if(on){const f=$("#menu .mi");f&&f.focus()}}
+$("#loginBtn").addEventListener("click",()=>{if(!window.cloud)return;cloudUI.user?window.cloud.logout():window.cloud.login()});
 $("#menuBtn").addEventListener("click",e=>{e.stopPropagation();menuShow($("#menu").hidden)});
 $("#menu").addEventListener("click",e=>{if(e.target.closest(".mi"))menuShow(false)});
 document.addEventListener("click",e=>{if(!$("#menu").hidden&&!e.target.closest(".menuw"))menuShow(false)});
@@ -723,7 +755,7 @@ window.addEventListener("hashchange",()=>{ui.q="";ui.plat="";ui.estado="";ui.lim
 function openSettings(){const b=$("#setBar");b.hidden=false;$("#setBtn").setAttribute("aria-expanded","true");$("#tmdbKey").value=tmdbKey();$("#keyMsg").textContent=tmdbKey()?"Hay una clave guardada en este dispositivo.":"Todavía no hay clave guardada.";window.scrollTo({top:0});$("#tmdbKey").focus()}
 $("#setBtn").addEventListener("click",()=>{$("#setBar").hidden?openSettings():($("#setBar").hidden=true,$("#setBtn").setAttribute("aria-expanded","false"))});
 $("#setClose").addEventListener("click",()=>{$("#setBar").hidden=true;$("#setBtn").setAttribute("aria-expanded","false")});
-$("#keyDel").addEventListener("click",()=>{try{localStorage.removeItem(TK)}catch(_){}$("#tmdbKey").value="";$("#keyMsg").textContent="Clave quitada de este dispositivo.";render()});
+$("#keyDel").addEventListener("click",()=>{try{localStorage.removeItem(TK)}catch(_){}cloudPush();$("#tmdbKey").value="";$("#keyMsg").textContent="Clave quitada de este dispositivo.";render()});
 $("#postersBtn").addEventListener("click",async()=>{const m=$("#postersMsg"),b=$("#postersBtn");
   if(!tmdbKey()){m.textContent="Primero guarda tu clave de TMDB.";return}
   const todo=items.filter(x=>!x.po||x.sin==null||x.gen==null);if(!todo.length){m.textContent="Todos los títulos tienen ya sus datos.";return}
@@ -732,6 +764,7 @@ $("#postersBtn").addEventListener("click",async()=>{const m=$("#postersMsg"),b=$
   b.disabled=false;const sin=items.filter(x=>!x.po).length;m.textContent=`Hecho. ${sin?`${plural(sin,"título")} sin portada en TMDB.`:"Todos con portada."}`;render()});
 $("#keySave").addEventListener("click",async()=>{const v=$("#tmdbKey").value.trim();const m=$("#keyMsg");if(!v){m.textContent="Pega primero la clave.";return}
   try{localStorage.setItem(TK,v)}catch(_){m.textContent="No se pudo guardar en este dispositivo.";return}
+  cloudPush();
   m.textContent="Probando la clave…";
   try{const r=await tmdb("/search/movie",{query:"Inception",language:"es-ES"});m.textContent=r&&r.results?"Clave correcta ✓ Ya puedes añadir títulos con búsqueda automática.":"Clave guardada, pero TMDB respondió algo raro.";render()}
   catch(e){m.textContent=errTxt(e)}});
@@ -758,6 +791,7 @@ window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.return
     catch(e){$("#view").innerHTML=`<div class="empty">No se pudieron cargar los títulos. Recarga la página.</div>`;setSave("Error al cargar",true);return}
   }
   canSave=true;setSave("Guardado en este dispositivo ✓");render();
+  window.dispatchEvent(new Event("pelis-ready"));window.PELIS.ready=true;
   try{navigator.storage?.persist?.()}catch(_){}
 })();
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
